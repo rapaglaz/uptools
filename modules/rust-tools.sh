@@ -2,17 +2,8 @@
 
 RUST_TOOLS_CONFIG="${UPTOOLS_CONFIG_DIR}/rust-tools"
 
-# Crate names to track, one per line (# for comments)
-_rust_tools_load() {
-  local line
-  while IFS= read -r line || [[ -n "$line" ]]; do
-    line="${line//[[:space:]]/}"
-    [[ -z "$line" || "$line" == \#* ]] && continue
-    printf '%s\n' "$line"
-  done <"$RUST_TOOLS_CONFIG"
-}
-
-# Latest non-yanked, non-prerelease version from the crates.io sparse index
+# Highest non-yanked, non-prerelease version from the crates.io sparse index. The index is in
+# publish order, so a backport (1.2.9 after 2.0.0) can be the last entry.
 _rust_tools_latest() {
   local name="${1,,}" path
   case ${#name} in
@@ -22,7 +13,7 @@ _rust_tools_latest() {
   *) path="${name:0:2}/${name:2:2}/${name}" ;;
   esac
   curl -s --max-time 30 "https://index.crates.io/${path}" 2>/dev/null |
-    grep -v '"yanked":true' | grep -o '"vers":"[0-9][0-9.]*"' | tail -1 | grep -o '[0-9][0-9.]*'
+    grep -v '"yanked":true' | grep -o '"vers":"[0-9][0-9.]*"' | grep -o '[0-9][0-9.]*' | sort -V | tail -1
 }
 
 # Compare one crate with crates.io; records state files in tmpdir
@@ -38,6 +29,7 @@ _rust_tools_check() {
   latest=$(_rust_tools_latest "$crate")
   if [[ -z "$latest" ]]; then
     echo "$crate $installed (crates.io unreachable or unknown crate)"
+    touch "$tmpdir/$crate.failed"
     return
   fi
   if [[ "$installed" == "$latest" ]]; then
@@ -58,7 +50,7 @@ rust_tools_update() {
   command_exists "cargo" "rust-tools" || return 0
 
   local crates=() crate
-  mapfile -t crates < <(_rust_tools_load)
+  mapfile -t crates < <(read_list_file "$RUST_TOOLS_CONFIG")
   [[ ${#crates[@]} -eq 0 ]] && return 0
 
   print_section "Rust tools"
@@ -74,9 +66,13 @@ rust_tools_update() {
   done
   wait
 
+  local failed=()
   for crate in "${crates[@]}"; do
     cat "$tmpdir/$crate.out"
+    [[ -f "$tmpdir/$crate.failed" ]] && failed+=("$crate")
   done
+  # The checks ran in subshells, so the failure has to be recorded here
+  [[ ${#failed[@]} -gt 0 ]] && handle_error "RUST-TOOLS" "Could not get the latest version of: ${failed[*]}"
 
   [[ "$mode" != "update" ]] && return 0
 

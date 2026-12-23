@@ -44,7 +44,7 @@ register_tool "foo" "foo_update" "description shown in --help"
 No changes to `uptools` or `core.sh` are needed — modules are auto-loaded from `modules/`, and
 completions pick up new tools at runtime (no regeneration, see **Completions**).
 
-The names `check`, `update`, `up`, `target` (removed keyword, still reserved), `show` and `completion` are reserved; `register_tool`
+The names `check`, `update`, `up`, `target` (removed keyword, still reserved), `show`, `completion` and `help` are reserved; `register_tool`
 rejects them as tool or alias names.
 
 Optionally define `foo_installed` (prefix = handler name without `_update`) when the tool is not
@@ -53,11 +53,13 @@ See `homebrew_installed`, `haskell_tools_installed`, `sdkman_installed`.
 
 ## CLI
 
-Keyword based; the only flags are `-s/--skip` and `-h/--help`. Keywords combine in any order; `check`, `update` and `-s/--skip` collect
-the names that follow them (comma or space separated) until the next keyword.
+Keyword based; the only flags are `-s/--skip` and `-h/--help`. Keywords combine in any order, except that `check`, `update`/`up` and `show` exclude
+each other (exit 2: one run has one mode); `check`, `update` and `-s/--skip` collect the names that follow them (comma or
+space separated) until the next keyword. An unknown name after `--skip` also exits 2 before anything runs.
 
 ```text
-uptools [check [names]] [update|up [names]] [-s|--skip <names>] [show] [-h|--help]
+uptools [check|update|up [names]] [-s|--skip <names>] [-h|--help]
+uptools show
 uptools completion zsh|fish|bash
 ```
 
@@ -107,6 +109,7 @@ The handler may use `name` to tell which alias was requested, but prefer one too
 | `command_exists "cmd" "Label"` | prints skip warning and returns 1 if not found |
 | `run_with_check "LABEL" cmd args...` | runs cmd; calls handle_error on failure |
 | `handle_error "LABEL" "msg"` | sets exit code to 1, prints error |
+| `read_list_file "path"` | prints the entries of a list file (config, tool lists); strips `#` comments and whitespace |
 | `print_section "Name"` | prints `==> Name` section header |
 
 ## Help colors
@@ -119,7 +122,7 @@ italic grey-blue, paths light blue, hints muted blue-grey.
 
 ## Color variables
 
-`BOLD_WHITE`, `RED`, `YELLOW`, `BOLD_MAGENTA`, `RESET` — all empty when `NO_COLOR` is set.
+`BOLD_WHITE`, `RED`, `YELLOW`, `BOLD_MAGENTA`, `RESET` — all empty when stdout is not a terminal or `NO_COLOR` is set.
 
 ## What NOT to change
 
@@ -152,12 +155,13 @@ CLI grammar (keywords, flags), so:
 - Regenerate only after changing the CLI itself: keywords, flags, or the
   `print_completion_*` functions in `uptools`.
 
-Use `>|` rather than `>`: the interactive shell has `noclobber` set, so `>` fails with
+In fish use plain `>` (it overwrites; `>|` is a pipe there and fails with `Unknown command`).
+In zsh and bash use `>|` rather than `>`: the interactive shell has `noclobber` set, so `>` fails with
 `file exists` and leaves the old completion in place.
 
 ```bash
-uptools completion zsh  >| ~/.local/share/zsh/site-functions/_uptools
-uptools completion fish >| ~/.config/fish/completions/uptools.fish
+uptools completion zsh  >| ~/.local/share/zsh/site-functions/_uptools # run in zsh
+uptools completion fish > ~/.config/fish/completions/uptools.fish    # run in fish
 ```
 
 Bash has no auto-loading without the `bash-completion` package, so users load it with

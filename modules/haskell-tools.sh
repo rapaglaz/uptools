@@ -2,26 +2,18 @@
 
 HASKELL_TOOLS_CONFIG="${UPTOOLS_CONFIG_DIR}/haskell-tools"
 
-_haskell_tools_load() {
-  local line tools=()
-  while IFS= read -r line || [[ -n "$line" ]]; do
-    line="${line//[[:space:]]/}"
-    [[ -z "$line" || "$line" == \#* ]] && continue
-    tools+=("$line")
-  done <"$HASKELL_TOOLS_CONFIG"
-  printf '%s\n' "${tools[@]}"
-}
-
+# Compare one package with Hackage; records state files in tmpdir.
+# The binary is given separately because its name can differ from the package name.
 _haskell_tools_check() {
-  local tool="$1" tmpdir="$2"
+  local tool="$1" binary="$2" tmpdir="$3"
   local installed latest
   # Check PATH first: the "command not found" message of bash contains digits (the line number)
-  if ! command -v "$tool" >/dev/null 2>&1; then
-    echo -e "${RED}✗ $tool — not found in PATH${RESET}"
+  if ! command -v "$binary" >/dev/null 2>&1; then
+    echo -e "${RED}✗ $tool — '$binary' not found in PATH${RESET}"
     touch "$tmpdir/$tool.missing"
     return
   fi
-  installed=$("$tool" --version 2>&1 | grep -o '[0-9][0-9.]*' | head -1)
+  installed=$("$binary" --version 2>&1 | grep -o '[0-9][0-9.]*' | head -1)
   if [[ -z "$installed" ]]; then
     echo "$tool (could not read the installed version)"
     return
@@ -29,7 +21,8 @@ _haskell_tools_check() {
   latest=$(curl -s --max-time 30 "https://hackage.haskell.org/package/$tool/preferred.json" 2>/dev/null |
     grep -o '"normal-version":\["[^"]*' | grep -o '[0-9][0-9.]*' | head -1)
   if [[ -z "$latest" ]]; then
-    echo "$tool $installed (Hackage unreachable)"
+    echo "$tool $installed (Hackage unreachable or unknown package)"
+    touch "$tmpdir/$tool.failed"
     return
   fi
   if [[ "$installed" == "$latest" ]]; then
@@ -47,8 +40,14 @@ haskell_tools_update() {
     echo -e "\n${YELLOW}[ SKIP ] haskell-tools${RESET}: no tool list at '$HASKELL_TOOLS_CONFIG', skipping"
     return 0
   fi
-  local tools=() tool
-  mapfile -t tools < <(_haskell_tools_load)
+  # Entries are "package" or "package:binary"
+  local tools=() tool entry
+  local -A binaries=()
+  while IFS= read -r entry; do
+    tool="${entry%%:*}"
+    tools+=("$tool")
+    binaries["$tool"]="${entry#*:}"
+  done < <(read_list_file "$HASKELL_TOOLS_CONFIG")
   [[ ${#tools[@]} -eq 0 ]] && return 0
 
   print_section "Haskell tools"
@@ -59,13 +58,17 @@ haskell_tools_update() {
   trap "rm -rf '$tmpdir'" RETURN
 
   for tool in "${tools[@]}"; do
-    _haskell_tools_check "$tool" "$tmpdir" >"$tmpdir/$tool.out" &
+    _haskell_tools_check "$tool" "${binaries[$tool]}" "$tmpdir" >"$tmpdir/$tool.out" &
   done
   wait
 
+  local failed=()
   for tool in "${tools[@]}"; do
     cat "$tmpdir/$tool.out"
+    [[ -f "$tmpdir/$tool.failed" ]] && failed+=("$tool")
   done
+  # The checks ran in subshells, so the failure has to be recorded here
+  [[ ${#failed[@]} -gt 0 ]] && handle_error "HASKELL-TOOLS" "Could not get the latest version of: ${failed[*]}"
 
   [[ "$mode" != "update" ]] && return 0
 
@@ -82,7 +85,7 @@ haskell_tools_update() {
     return 1
   fi
 
-  [[ ${#outdated[@]} -gt 0 ]] && { run_with_check "HASKELL-TOOLS" cabal update || return 1; }
+  run_with_check "HASKELL-TOOLS" cabal update || return 1
 
   for tool in "${missing[@]}" "${outdated[@]}"; do
     echo

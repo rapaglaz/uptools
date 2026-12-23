@@ -51,8 +51,10 @@ runs by default or leave out unwanted tools, how the list-driven modules (`haske
 
 ## Usage
 
-Keywords can be combined in any order. `check`, `update` and `-s`/`--skip` collect the names that
-follow them (comma or space separated) until the next keyword.
+`check`, `update` and `-s`/`--skip` collect the names that follow them (comma or space separated)
+until the next keyword; their order does not matter. One run either checks or updates: combining
+`check`, `update` or `show` with each other is an error. So is an unknown name after `--skip`, and
+nothing runs then.
 
 | Command | Description |
 | --- | --- |
@@ -74,10 +76,10 @@ uptools check -s mise               # the config tools except mise
 `uptools` without a command (or with `--skip` alone) runs nothing and prints the help. Bare tool
 names are only accepted after `check`, `update`, `up` or `-s`/`--skip`. An explicit selection that expands to nothing
 prints `No tools selected` and exits; it never falls back to the config. The keywords `check`,
-`update`, `up`, `target` (removed, kept reserved), `show` and `completion` are reserved and cannot be used as tool
+`update`, `up`, `target` (removed, kept reserved), `show`, `completion` and `help` are reserved and cannot be used as tool
 names.
 
-Colors are disabled when the `NO_COLOR` environment variable is set. The exit code is non-zero
+Colors are disabled when the output is not a terminal or the `NO_COLOR` environment variable is set. The exit code is non-zero
 when any tool failed.
 
 ### `uptools show`
@@ -97,8 +99,8 @@ defines `<handler prefix>_installed` (for example `homebrew_installed` looks for
 ## Configuration
 
 `config` lives in `${XDG_CONFIG_HOME:-~/.config}/uptools/` (or in `$UPTOOLS_HOME` when set) and
-lists the tools that `uptools check` and `uptools update` run, one per line; lines starting with
-`#` are comments. It is an **allow list**: a tool that is not listed is not run, so a newly added
+lists the tools that `uptools check` and `uptools update` run, one per line; `#`
+starts a comment, also after a name. It is an **allow list**: a tool that is not listed is not run, so a newly added
 module never runs by accident. Use `check`/`update <names>` for anything else.
 Without a `config` file `uptools` prints a hint and runs nothing.
 
@@ -137,7 +139,8 @@ you can run `sudo apt full-upgrade` yourself. `sudo` asks for the password in th
 
 The cabal tools that `haskell-tools` tracks are listed in the `haskell-tools` file and the cargo
 crates that `rust-tools` tracks in the `rust-tools` file (one name per line, both in the config directory; see
-`examples/haskell-tools.example` and `examples/rust-tools.example`). `rust-tools` compares the installed versions
+`examples/haskell-tools.example` and `examples/rust-tools.example`). When a Haskell command is not named
+like its package, write `package:binary`, e.g. `ShellCheck:shellcheck`. `rust-tools` compares the installed versions
 (`cargo install --list`) with the crates.io index and, in update mode, runs
 `cargo install <crate> --locked`.
 
@@ -156,10 +159,11 @@ Only the tools listed in your `config`, and their aliases, are offered; type any
 uptools completion zsh >| ~/.local/share/zsh/site-functions/_uptools
 
 # fish
-uptools completion fish >| ~/.config/fish/completions/uptools.fish
+uptools completion fish > ~/.config/fish/completions/uptools.fish
 ```
 
-`>|` overrides `noclobber`; plain `>` is fine when your shell does not set it. Regenerate only
+In zsh and bash `>|` overrides `noclobber`; plain `>` is fine when your shell does not set it. In fish
+use plain `>`, which always overwrites: there `>|` is a pipe and fails. Regenerate only
 when the commands of `uptools` itself change.
 
 Bash is different: the completion script does not use any helper from the `bash-completion`
@@ -213,8 +217,8 @@ register_tool "foo" "foo_update" "update Foo"
 `register_tool "<name>" "<function>" "<description>" ["<alias>"|"<alias>:<description>" ...]`
 
 - The handler receives `mode` (`check` or `update`) and the name or alias the user typed.
-- Helpers from `core.sh`: `command_exists`, `run_with_check`, `handle_error`, `print_section`
-  and the color variables (`BOLD_WHITE`, `RED`, `YELLOW`, `BOLD_MAGENTA`, `RESET`).
+- Helpers from `core.sh`: `command_exists`, `run_with_check`, `handle_error`, `print_section`,
+  `read_list_file` and the color variables (`BOLD_WHITE`, `RED`, `YELLOW`, `BOLD_MAGENTA`, `RESET`).
 - Optionally define `foo_installed` (return 0 when installed) if the check is not simply
   `command -v foo`.
 

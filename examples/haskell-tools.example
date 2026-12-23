@@ -1,5 +1,6 @@
 # Haskell tools installed with cabal, one per line (# for comments).
 # uptools compares them with Hackage and reinstalls outdated ones in update mode.
+# Write package:binary when the command has a different name, e.g. ShellCheck:shellcheck.
 # Nothing is enabled by default: uncomment the tools you have installed.
 
 # cabal-gild

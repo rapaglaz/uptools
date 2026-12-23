@@ -6,7 +6,7 @@ sdkman_update() {
   # SDKMAN is not a binary — it is a shell function loaded by its init script.
   # If the init script is missing, SDKMAN is not installed.
   if [[ ! -f "$sdkman_init" ]]; then
-    echo -e "${YELLOW}[ SKIP ] SDKMAN!${RESET}: not installed, skipping"
+    echo -e "\n${YELLOW}[ SKIP ] SDKMAN!${RESET}: not installed, skipping"
     return 0
   fi
   print_section "SDKMAN!"
@@ -18,11 +18,20 @@ sdkman_update() {
     # shellcheck source=/dev/null
     source "$sdkman_init"
     if [[ "$mode" == "update" ]]; then
-      # Update SDKMAN itself, refresh the candidate list, then upgrade all installed SDKs.
-      sdk update && sdk upgrade
+      # Refresh the candidate list and upgrade all installed SDKs. SDKMAN itself comes last: it
+      # replaces the scripts that are loaded here. The feature is off when a package manager
+      # (e.g. Homebrew) owns SDKMAN; sdk selfupdate is an invalid command then.
+      sdk update && sdk upgrade &&
+        { [[ "${sdkman_selfupdate_feature:-}" != true ]] || sdk selfupdate; }
     else
-      # In check mode, sdk upgrade lists outdated candidates without installing.
-      sdk upgrade
+      # SDKMAN has no check-only mode: sdk upgrade lists outdated candidates, then asks whether
+      # to install them. Enter, a closed stdin and sdkman_auto_answer=true all mean yes, so answer
+      # "n" and replace the functions that prompt and install (only inside this subshell).
+      # shellcheck disable=SC2329 # called by sdk upgrade
+      __sdkman_echo_confirm() { :; }
+      # shellcheck disable=SC2329 # called by sdk upgrade
+      __sdk_install() { :; }
+      sdk upgrade <<<"n"
     fi
   )
   _sdk_exit=$?
