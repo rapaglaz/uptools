@@ -276,17 +276,16 @@ _uptools_cmd() {
     esac
   done
 
-  # Keywords that are not on the command line yet
+  # Keywords; they exclude each other, so none is offered after the first one
   local -a keywords options
-  # (check, update/up and show exclude each other)
   local -a before=("${(@)words[2,CURRENT-1]}")
-  (( ${before[(I)(check|update|up|show)]} )) || keywords+=(
+  (( ${before[(I)(check|update|up|show|completion)]} )) || keywords+=(
     'check:check for available updates'
     'update:install available updates'
     'up:short for update'
     'show:list known tools'
+    'completion:print shell completion script'
   )
-  (( ${words[(I)completion]} && ${words[(I)completion]} < CURRENT )) || keywords+=('completion:print shell completion script')
   (( ${words[(I)--skip]} && ${words[(I)--skip]} < CURRENT )) || (( ${words[(I)-s]} && ${words[(I)-s]} < CURRENT )) || options+=('--skip:exclude tools for this run')
   options+=('--help:show help and exit')
 
@@ -297,7 +296,7 @@ _uptools_cmd() {
         return
       fi
       _uptools_tools
-      (( n > 0 )) && _describe -t keywords 'keyword' keywords
+      (( n > 0 && ${#keywords} )) && _describe -t keywords 'keyword' keywords
       ;;
     show|completion)
       ;;
@@ -351,16 +350,13 @@ _uptools_complete() {
     esac
   done
 
-  # Keywords that are not on the command line yet (check, update/up and show exclude each other)
-  local keywords="" options="--help" k
-  for k in check update up show; do
+  # Keywords; they exclude each other, so none is offered after the first one
+  local keywords="check update up show completion" options="--help" k
+  for k in $keywords; do
     if [[ "$kw_used" == *" $k "* ]]; then
-      kw_used+="check update up show "
+      keywords=""
       break
     fi
-  done
-  for k in check update up show completion; do
-    [[ "$kw_used" == *" $k "* ]] || keywords+=" $k"
   done
   [[ "$kw_used" == *" skip "* ]] || options+=" --skip"
 
@@ -442,16 +438,16 @@ function __uptools_want
     end
 end
 
-# Keywords that are not on the command line yet (check, update/up and show exclude each other)
+# Keywords; they exclude each other, so none is offered after the first one
 function __uptools_keywords
     set -l used (commandline -opc)[2..-1]
-    if not string match -qr '^(check|update|up|show)$' -- $used
+    if not string match -qr '^(check|update|up|show|completion)$' -- $used
         printf 'check\tCheck for available updates\n'
         printf 'update\tInstall available updates\n'
         printf 'up\tShort for update\n'
         printf 'show\tList known tools\n'
+        printf 'completion\tPrint shell completion script\n'
     end
-    contains -- completion $used; or printf 'completion\tPrint shell completion script\n'
 end
 
 # Options; --skip is offered once

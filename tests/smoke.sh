@@ -152,6 +152,34 @@ RC=$?
 ERR="$(<"$SANDBOX/stderr")"
 assert_rc 0
 
+# complete_bash <word...>: OUT gets the candidates of the last word, each between spaces
+complete_bash() {
+  OUT="$(
+    # shellcheck disable=SC2329 # called by _uptools_complete
+    uptools() { "$BASH" "$SANDBOX/uptools" "$@"; }
+    # shellcheck source=/dev/null
+    source "$SANDBOX/completion.bash"
+    # shellcheck disable=SC2034 # read by _uptools_complete
+    COMP_WORDS=("$@") COMP_CWORD=$(($# - 1))
+    _uptools_complete
+    printf ' %s ' "${COMPREPLY[@]}"
+  )"
+}
+
+test_case "bash completion offers keywords only until one of them is used"
+new_sandbox
+write_config fake other
+run_uptools completion bash
+printf '%s\n' "$OUT" >"$SANDBOX/completion.bash"
+complete_bash uptools ""
+for keyword in check update up show completion; do assert_contains "$OUT" " $keyword "; done
+complete_bash uptools --skip fake ""
+for keyword in check update up show completion; do assert_contains "$OUT" " $keyword "; done
+complete_bash uptools check fake ""
+assert_contains "$OUT" " other "
+assert_contains "$OUT" " --skip "
+for keyword in check update up show completion; do assert_not_contains "$OUT" " $keyword "; done
+
 test_case "completion with an unknown shell exits 2"
 new_sandbox
 run_uptools completion powershell
