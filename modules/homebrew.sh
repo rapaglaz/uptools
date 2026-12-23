@@ -37,9 +37,10 @@ _homebrew_check() {
   }
   trap 'rm -f "$_tmp_formula" "$_tmp_cask"; trap - RETURN' RETURN
 
-  brew outdated --formula --quiet >"$_tmp_formula" 2>&1 &
+  # stderr stays on the terminal: a brew warning in these files would look like a package
+  brew outdated --formula --quiet >"$_tmp_formula" &
   local _pid_formula=$!
-  brew outdated --cask --greedy --quiet >"$_tmp_cask" 2>&1 &
+  brew outdated --cask --greedy --quiet >"$_tmp_cask" &
   local _pid_cask=$!
   wait "$_pid_formula"
   _ret_formula=$?
@@ -88,8 +89,8 @@ _homebrew_upgrade() {
   local exit_code=$?
   if ((exit_code != 0)); then
     local still_outdated
-    still_outdated=$(brew outdated --quiet 2>/dev/null)
-    if [[ -n "$still_outdated" ]]; then
+    # Ignore the failure only when brew confirms that nothing is left to upgrade
+    if ! still_outdated=$(brew outdated --quiet 2>/dev/null) || [[ -n "$still_outdated" ]]; then
       handle_error "HOMEBREW" "Command failed: 'brew' 'upgrade'"
     fi
   fi
@@ -99,8 +100,9 @@ homebrew_update() {
   local mode="${1:-check}"
   if command_exists "brew" "Homebrew"; then
     print_section "Homebrew"
-    brew update -q &>/dev/null || {
-      handle_error "HOMEBREW" "Command failed: brew update -q"
+    local update_output
+    update_output=$(brew update -q 2>&1) || {
+      handle_error "HOMEBREW" "Command failed: brew update -q\n${update_output}"
       return 1
     }
     if [[ "$mode" == "update" ]]; then

@@ -66,7 +66,7 @@ if [[ "$DRY_RUN" == true ]]; then
   if [[ -L "$TARGET" ]]; then
     plan_line "  currently links to: $(tilde "$(readlink "$TARGET")")"
   elif [[ -e "$TARGET" ]]; then
-    plan_line "  warning: ${D_TARGET} exists and is not a symlink; it would be replaced"
+    plan_line "  problem: ${D_TARGET} exists and is not a symlink; the installation would stop"
   fi
   [[ -d "$CONFIG_DIR" ]] || plan_line "would create directory: ${D_CONFIG}"
   for name in "${LEGACY_FILES[@]}"; do
@@ -80,6 +80,10 @@ if [[ "$DRY_RUN" == true ]]; then
     plan_line "would create: ${D_CONFIG}/config (copy of examples/config.example)"
   fi
 else
+  if [[ -e "$TARGET" && ! -L "$TARGET" ]]; then
+    echo >&2 "${D_TARGET} exists and is not a symlink. Move it away and run install.sh again; nothing was changed."
+    exit 1
+  fi
   mkdir -p "$BIN_DIR"
   ln -sf "${SCRIPT_DIR}/uptools" "$TARGET"
   done_line "Linked ${D_TARGET} -> ${D_SCRIPT}/uptools"

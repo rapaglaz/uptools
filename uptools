@@ -27,9 +27,14 @@ SCRIPT_EXIT_CODE=0
 
 # Resolve symlinks so SCRIPT_DIR always points to the real script location
 _src="${BASH_SOURCE[0]}"
-while [[ -L "$_src" ]]; do _src="$(readlink "$_src")"; done
+while [[ -L "$_src" ]]; do
+  _link="$(readlink "$_src")"
+  # A relative target is relative to the directory of the link, not to the current directory
+  [[ "$_link" == /* ]] || _link="$(dirname "$_src")/${_link}"
+  _src="$_link"
+done
 SCRIPT_DIR="$(cd "$(dirname "$_src")" && pwd)"
-unset _src
+unset _src _link
 MODULES_DIR="${SCRIPT_DIR}/modules"
 
 # shellcheck source=core.sh
@@ -43,7 +48,7 @@ declare -A TOOL_FUNC TOOL_ALIASES TOOL_DESC TOOL_ALIAS_DESC
 
 # CLI keywords; a module may not register a tool or alias with one of these names
 # (target is no longer a keyword but stays reserved so the removed command gives a clear error)
-KEYWORDS=(check update up target show completion)
+KEYWORDS=(check update up target show completion help)
 # shellcheck disable=SC2329 # called from register_tool, which modules call
 is_reserved_name() {
   local k
@@ -93,6 +98,7 @@ fi
 
 # Argument parsing
 AUTO_UPDATE=false
+CHECK_REQUESTED=false
 RUN_REQUESTED=false # true when check or update/up was given; otherwise only help is printed
 TOOLS_TO_RUN=()
 SKIP_TOOLS=()
@@ -109,13 +115,10 @@ load_config() {
     return 0
   fi
   local line
-  while IFS= read -r line || [[ -n "$line" ]]; do
-    # Strip whitespace and skip empty lines / comments
-    line="${line//[[:space:]]/}"
-    [[ -z "$line" || "$line" == \#* ]] && continue
+  while IFS= read -r line; do
     validate_tool "$line" || continue
     TOOLS_TO_RUN+=("$line")
-  done <"$CONFIG_FILE"
+  done < <(read_list_file "$CONFIG_FILE")
   if [[ ${#TOOLS_TO_RUN[@]} -eq 0 ]]; then
     echo >&2 -e "${YELLOW}[ WARN ]${RESET} config file '$CONFIG_FILE' has no enabled tools"
   fi
@@ -137,12 +140,10 @@ validate_tool() {
 config_canonical_names() {
   [[ -f "$CONFIG_FILE" ]] || return 0
   local line canonical
-  while IFS= read -r line || [[ -n "$line" ]]; do
-    line="${line//[[:space:]]/}"
-    [[ -z "$line" || "$line" == \#* ]] && continue
+  while IFS= read -r line; do
     canonical="${TOOL_ALIASES[$line]:-$line}"
     [[ -n "${TOOL_FUNC[$canonical]+set}" ]] && printf '%s\n' "$canonical"
-  done <"$CONFIG_FILE"
+  done < <(read_list_file "$CONFIG_FILE")
   return 0
 }
 
@@ -167,6 +168,19 @@ add_names() {
   for _word in "${_words[@]}"; do
     [[ -n "${_word// /}" ]] && _names_target+=("$_word")
   done
+}
+
+# Fail on unknown names in SKIP_TOOLS: a typo must not run the tool that was meant to be excluded
+validate_skip() {
+  local name canonical rc=0
+  for name in "${SKIP_TOOLS[@]}"; do
+    canonical="${TOOL_ALIASES[$name]:-$name}"
+    [[ -n "${TOOL_FUNC[$canonical]+set}" ]] && continue
+    echo >&2 -e "${RED}[ ERROR ]${RESET} Unknown tool after --skip: '$name'"
+    rc=1
+  done
+  ((rc == 0)) || echo >&2 "Available tools: ${ALL_TOOLS[*]}"
+  return "$rc"
 }
 
 # Silently remove tools in SKIP_TOOLS from TOOLS_TO_RUN
@@ -264,10 +278,14 @@ _uptools_cmd() {
 
   # Keywords that are not on the command line yet
   local -a keywords options
-  (( ${words[(I)check]} && ${words[(I)check]} < CURRENT )) || keywords+=('check:check for available updates')
-  (( ${words[(I)update]} && ${words[(I)update]} < CURRENT )) || (( ${words[(I)up]} && ${words[(I)up]} < CURRENT )) || keywords+=('update:install available updates')
-  (( ${words[(I)up]} && ${words[(I)up]} < CURRENT )) || (( ${words[(I)update]} && ${words[(I)update]} < CURRENT )) || keywords+=('up:short for update')
-  (( ${words[(I)show]} && ${words[(I)show]} < CURRENT )) || keywords+=('show:list known tools')
+  # (check, update/up and show exclude each other)
+  local -a before=("${(@)words[2,CURRENT-1]}")
+  (( ${before[(I)(check|update|up|show)]} )) || keywords+=(
+    'check:check for available updates'
+    'update:install available updates'
+    'up:short for update'
+    'show:list known tools'
+  )
   (( ${words[(I)completion]} && ${words[(I)completion]} < CURRENT )) || keywords+=('completion:print shell completion script')
   (( ${words[(I)--skip]} && ${words[(I)--skip]} < CURRENT )) || (( ${words[(I)-s]} && ${words[(I)-s]} < CURRENT )) || options+=('--skip:exclude tools for this run')
   options+=('--help:show help and exit')
@@ -333,10 +351,14 @@ _uptools_complete() {
     esac
   done
 
-  # Keywords that are not on the command line yet
+  # Keywords that are not on the command line yet (check, update/up and show exclude each other)
   local keywords="" options="--help" k
-  [[ "$kw_used" == *" update "* ]] && kw_used+="up "
-  [[ "$kw_used" == *" up "* ]] && kw_used+="update "
+  for k in check update up show; do
+    if [[ "$kw_used" == *" $k "* ]]; then
+      kw_used+="check update up show "
+      break
+    fi
+  done
   for k in check update up show completion; do
     [[ "$kw_used" == *" $k "* ]] || keywords+=" $k"
   done
@@ -420,13 +442,15 @@ function __uptools_want
     end
 end
 
-# Keywords that are not on the command line yet
+# Keywords that are not on the command line yet (check, update/up and show exclude each other)
 function __uptools_keywords
     set -l used (commandline -opc)[2..-1]
-    contains -- check $used; or printf 'check\tCheck for available updates\n'
-    contains -- update $used; or contains -- up $used; or printf 'update\tInstall available updates\n'
-    contains -- up $used; or contains -- update $used; or printf 'up\tShort for update\n'
-    contains -- show $used; or printf 'show\tList known tools\n'
+    if not string match -qr '^(check|update|up|show)$' -- $used
+        printf 'check\tCheck for available updates\n'
+        printf 'update\tInstall available updates\n'
+        printf 'up\tShort for update\n'
+        printf 'show\tList known tools\n'
+    end
     contains -- completion $used; or printf 'completion\tPrint shell completion script\n'
 end
 
@@ -556,7 +580,8 @@ print_help() {
   local name alias_name
 
   printf '%sUsage:%s %s\n' "$H_LABEL" "$H_RESET" \
-    "$(help_highlight 'uptools [check [names]] [update|up [names]] [-s|--skip <names>] [show] [completion zsh|fish|bash] [-h]')"
+    "$(help_highlight 'uptools [check|update|up [names]] [-s|--skip <names>] [-h]')"
+  printf '       %s\n' "$(help_highlight 'uptools show')" "$(help_highlight 'uptools completion zsh|fish|bash')"
   cat <<'HELPSTATIC'
 
 Check for and optionally upgrade developer tools on macOS.
@@ -566,7 +591,7 @@ listed there are not run; name them explicitly. Without a command, uptools only
 prints this help.
 HELPSTATIC
 
-  help_heading "Commands" "combine freely; names are comma or space separated"
+  help_heading "Commands" "check or update, not both; names are comma or space separated"
   help_command check "[names]" $'Check for available updates without installing;\nnames run exactly these tools instead of the config'
   help_command "update, up" "[names]" $'Install available updates;\nnames run exactly these tools instead of the config'
   help_command show "" "List known tools: in config? installed?"
@@ -587,7 +612,7 @@ HELPSTATIC
   help_heading "Config file"
   printf '  %s%s%s\n' "$H_PATH" "$CONFIG_FILE" "$H_RESET"
   printf '  The tools to run by default, one per line. A tool that is not listed is not run.\n'
-  printf '  Lines starting with %s#%s are comments.\n\n' "$H_NOTE" "$H_RESET"
+  printf '  %s#%s starts a comment.\n\n' "$H_NOTE" "$H_RESET"
   printf '    %shomebrew%s\n    %smise%s\n    %s# rustup   <- known, but not run by default%s\n' \
     "$H_PARAM" "$H_RESET" "$H_PARAM" "$H_RESET" "$H_NOTE" "$H_RESET"
 
@@ -603,7 +628,8 @@ HELPSTATIC
   help_heading "Install completions"
   printf '  %s %s>|%s %s~/.local/share/zsh/site-functions/_uptools%s\n' \
     "$(help_highlight 'uptools completion zsh')" "$H_NOTE" "$H_RESET" "$H_PATH" "$H_RESET"
-  printf '  %s %s>|%s %s~/.config/fish/completions/uptools.fish%s\n' \
+  # Plain > here: in fish, >| is a pipe
+  printf '  %s %s>%s %s~/.config/fish/completions/uptools.fish%s\n' \
     "$(help_highlight 'uptools completion fish')" "$H_NOTE" "$H_RESET" "$H_PATH" "$H_RESET"
   printf '  %ssource <(%s%s%s)%s   %s# in ~/.bashrc%s\n' \
     "$H_KW" "$H_RESET" "$(help_highlight 'uptools completion bash')" "$H_KW" "$H_RESET" "$H_NOTE" "$H_RESET"
@@ -628,6 +654,7 @@ while [[ $# -gt 0 ]]; do
     ;;
   check)
     RUN_REQUESTED=true
+    CHECK_REQUESTED=true
     CURRENT_LIST=check
     ;;
   update | up)
@@ -674,6 +701,17 @@ while [[ $# -gt 0 ]]; do
   shift
 done
 
+# One run has one mode: "check a update b" would otherwise upgrade a as well
+if [[ "$CHECK_REQUESTED" == true && "$AUTO_UPDATE" == true ]]; then
+  echo >&2 -e "${RED}[ ERROR ]${RESET} check and update cannot be combined; run them separately"
+  exit 2
+fi
+
+if [[ "$SHOW_REQUESTED" == true && "$RUN_REQUESTED" == true ]]; then
+  echo >&2 -e "${RED}[ ERROR ]${RESET} show cannot be combined with check or update"
+  exit 2
+fi
+
 if [[ "$SHOW_REQUESTED" == true ]]; then
   print_show
   exit 0
@@ -684,6 +722,8 @@ if [[ "$RUN_REQUESTED" != true ]]; then
   print_help
   exit 0
 fi
+
+validate_skip || exit 2
 
 # An explicit selection that expanded to nothing must not fall back to the config
 if [[ "$EXPLICIT_TOOLS" == true && ${#TOOLS_TO_RUN[@]} -eq 0 ]]; then

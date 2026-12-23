@@ -1,12 +1,19 @@
 #!/usr/bin/env bash
 
+# True when a container service is loaded; the labels are com.apple.container.<service>.
+# grep reads all input (no -q), so launchctl never gets SIGPIPE under pipefail.
+_container_running() {
+  launchctl list 2>/dev/null |
+    grep -E '^[0-9-]+[[:space:]]+[0-9-]+[[:space:]]+com\.apple\.container\.' >/dev/null
+}
+
 container_update() {
   local mode="${1:-check}"
   if command_exists "container" "container (Apple)"; then
     print_section "container (Apple)"
     if [[ "$mode" == "update" ]]; then
       local was_running=false
-      if launchctl list 2>/dev/null | grep -qE '^[0-9-]+[[:space:]]+[0-9-]+[[:space:]]+com\.apple\.container$'; then
+      if _container_running; then
         was_running=true
         run_with_check "CONTAINER" container system stop || return 1
       fi

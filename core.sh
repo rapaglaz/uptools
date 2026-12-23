@@ -6,8 +6,8 @@ _UPTOOLS_CORE_LOADED=1
 # Allow callers (e.g. tests) that source core.sh directly without uptools
 SCRIPT_EXIT_CODE="${SCRIPT_EXIT_CODE:-0}"
 
-# Colors — disabled when NO_COLOR env var is set (https://no-color.org/)
-if [[ -z "${NO_COLOR:-}" ]]; then
+# Colors — only on a terminal and when NO_COLOR is unset (https://no-color.org/)
+if [[ -t 1 && -z "${NO_COLOR:-}" ]]; then
   BOLD_WHITE="\033[1;37m"
   RED="\033[0;31m"
   YELLOW="\033[1;33m"
@@ -46,6 +46,17 @@ run_with_check() {
   local label="$1"
   shift
   "$@" || handle_error "$label" "Command failed: ${*@Q}"
+}
+
+# Print the entries of a list file, one per line. "#" starts a comment anywhere in a line;
+# whitespace and empty lines are dropped.
+read_list_file() {
+  local line
+  while IFS= read -r line || [[ -n "$line" ]]; do
+    line="${line%%#*}"
+    line="${line//[[:space:]]/}"
+    [[ -z "$line" ]] || printf '%s\n' "$line"
+  done <"$1"
 }
 
 # Print section headers

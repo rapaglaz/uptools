@@ -46,22 +46,24 @@ _android_latest() {
 # latest stable platform, latest build-tools, and newest system image per installed image variant.
 # $1 is the output of `android sdk list --all`.
 _android_new_packages() {
-  local packages installed available
+  local packages installed all
   packages=$(_android_list_packages <<<"$1")
   installed=$(awk '$1 == "installed" { print $2 }' <<<"$packages")
-  available=$(awk '$1 == "available" { print $2 }' <<<"$packages")
+  # Look for the latest version among all packages: when it is installed already, nothing is
+  # offered, even if the repository lists older packages as available
+  all=$(awk '{ print $2 }' <<<"$packages")
 
   local platform_re='^platforms/android-[0-9]+(\.[0-9]+)?$'
   local tools_re='^build-tools/[0-9]+\.[0-9]+\.[0-9]+$'
   local candidates=() latest
 
   if grep -qE "$platform_re" <<<"$installed"; then
-    latest=$(grep -E "$platform_re" <<<"$available" | sort -V | tail -1)
+    latest=$(_android_latest "$platform_re" <<<"$all")
     [[ -n "$latest" ]] && candidates+=("$latest")
   fi
 
   if grep -qE "$tools_re" <<<"$installed"; then
-    latest=$(grep -E "$tools_re" <<<"$available" | sort -V | tail -1)
+    latest=$(_android_latest "$tools_re" <<<"$all")
     [[ -n "$latest" ]] && candidates+=("$latest")
   fi
 
@@ -70,7 +72,7 @@ _android_new_packages() {
   while IFS= read -r image; do
     [[ -z "$image" ]] && continue
     variant="${image#system-images/*/}"
-    latest=$(grep -E "^system-images/android-[0-9]+(\.[0-9]+)?/${variant}$" <<<"$available" | sort -V | tail -1)
+    latest=$(_android_latest "^system-images/android-[0-9]+(\.[0-9]+)?/${variant}$" <<<"$all")
     [[ -n "$latest" ]] && candidates+=("$latest")
   done < <(grep -E '^system-images/' <<<"$installed")
 
